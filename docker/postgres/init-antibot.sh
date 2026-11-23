@@ -1,0 +1,12 @@
+#!/bin/sh
+(
+    set -eu
+
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
+\getenv app_password APP_DB_PASSWORD
+CREATE ROLE antibot LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'app_password';
+ALTER DATABASE antibot OWNER TO antibot;
+REVOKE CONNECT ON DATABASE antibot FROM PUBLIC;
+GRANT CONNECT ON DATABASE antibot TO antibot;
+SQL
+)

@@ -1,0 +1,121 @@
+services:
+  app:
+    image: ${ANTIBOT_APP_IMAGE:?Set the loaded AntiBot application image tag}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    entrypoint:
+      - flock
+      - --exclusive
+      - --nonblock
+      - --no-fork
+      - --conflict-exit-code
+      - "75"
+      - /var/lib/antibot/mtproto/.deployment.lock
+      - java
+      - -XX:MaxRAMPercentage=50
+      - -jar
+      - /app/app.jar
+      - --spring.task.scheduling.shutdown.await-termination=true
+      - --spring.task.scheduling.shutdown.await-termination-period=100s
+      - --spring.lifecycle.timeout-per-shutdown-phase=105s
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/antibot
+      DB_USER: antibot
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the Compose environment}
+      TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
+      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+      TELEGRAM_CHAT_IDS: ${TELEGRAM_CHAT_IDS:-}
+      OWNER_TELEGRAM_USER_ID: ${OWNER_TELEGRAM_USER_ID:-}
+      OWNER_REPORT_CRON: ${OWNER_REPORT_CRON:-0 20 4 * * *}
+      MODERATION_ENABLED: ${MODERATION_ENABLED:-false}
+      MODERATION_CHAT_IDS: ${MODERATION_CHAT_IDS:-}
+      CAPTCHA_ENABLED: ${CAPTCHA_ENABLED:-false}
+      SPAM_RESTRICTIONS_ENABLED: ${SPAM_RESTRICTIONS_ENABLED:-false}
+      SPAM_PERMANENT_BANS_ENABLED: ${SPAM_PERMANENT_BANS_ENABLED:-false}
+      MODERATION_JOIN_REQUESTS: ${MODERATION_JOIN_REQUESTS:-false}
+      ADVANCED_ALLOW_ENFORCEMENT: ${ADVANCED_ALLOW_ENFORCEMENT:-false}
+      ADVANCED_BACKUP_STALE_HOURS: ${ADVANCED_BACKUP_STALE_HOURS:-48}
+      CAPTCHA_SECONDS: ${CAPTCHA_SECONDS:-90}
+      SPAM_RATE_COUNT: ${SPAM_RATE_COUNT:-5}
+      SPAM_RATE_SECONDS: ${SPAM_RATE_SECONDS:-10}
+      SPAM_REPEAT_COUNT: ${SPAM_REPEAT_COUNT:-3}
+      SPAM_REPEAT_SECONDS: ${SPAM_REPEAT_SECONDS:-60}
+      SPAM_CROSS_USERS: ${SPAM_CROSS_USERS:-3}
+      SPAM_NEWCOMER_SECONDS: ${SPAM_NEWCOMER_SECONDS:-600}
+      SPAM_VIOLATION_SECONDS: ${SPAM_VIOLATION_SECONDS:-86400}
+      SPAM_MUTE_AFTER: ${SPAM_MUTE_AFTER:-2}
+      SPAM_BAN_AFTER: ${SPAM_BAN_AFTER:-3}
+      SPAM_MUTE_SECONDS: ${SPAM_MUTE_SECONDS:-600}
+      SPAM_MINIMUM_TEXT_LENGTH: ${SPAM_MINIMUM_TEXT_LENGTH:-12}
+      SPAM_DENIED_HOSTS: ${SPAM_DENIED_HOSTS:-}
+      CLEANUP_DRY_RUN: ${CLEANUP_DRY_RUN:-true}
+      CLEANUP_LIVE_CHAT_IDS: ${CLEANUP_LIVE_CHAT_IDS:-}
+      CLEANUP_CRON: ${CLEANUP_CRON:--}
+      CLEANUP_ZONE: ${CLEANUP_ZONE:-Europe/Minsk}
+      CLEANUP_ACTION_LIMIT: "10"
+      CLEANUP_SCAN_LIMIT: ${CLEANUP_SCAN_LIMIT:-1000}
+      MTPROTO_ENABLED: ${MTPROTO_ENABLED:-false}
+      MTPROTO_API_ID: ${MTPROTO_API_ID:-0}
+      MTPROTO_API_HASH: ${MTPROTO_API_HASH:-}
+    volumes:
+      - mtproto:/var/lib/antibot/mtproto
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 120s
+    cpus: 0.75
+    mem_limit: 640m
+    pids_limit: 160
+    logging:
+      driver: local
+    networks:
+      private_db: {}
+      outbound:
+        gw_priority: 1
+
+  db:
+    image: ${ANTIBOT_DB_IMAGE:?Set the loaded AntiBot PostgreSQL image tag}
+    pull_policy: never
+    restart: unless-stopped
+    command: [postgres, -c, shared_buffers=64MB, -c, max_connections=30]
+    environment:
+      POSTGRES_DB: antibot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in the Compose environment}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=trust
+      APP_DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the Compose environment}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U antibot -d antibot"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    stop_grace_period: 60s
+    cpus: 0.50
+    mem_limit: 384m
+    pids_limit: 128
+    logging:
+      driver: local
+    networks:
+      - private_db
+
+networks:
+  private_db:
+    internal: true
+  outbound:
+
+volumes:
+  postgres:
+    external: true
+    name: ${ANTIBOT_POSTGRES_VOLUME:?Set the PostgreSQL data volume name}
+  mtproto:
+    external: true
+    name: ${ANTIBOT_MTPROTO_VOLUME:?Set the MTProto data volume name}

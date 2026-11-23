@@ -1,0 +1,57 @@
+# Builds, editors and local tooling
+target/
+.idea/
+.vscode/
+*.iml
+.local/
+tmp/
+temp/
+*.tmp
+*.swp
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment, credentials and Telegram sessions
+.env
+.env.*
+!.env.example
+*.session*
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.pem
+*.key
+*.dpapi
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+secrets/
+credentials/
+
+# Runtime data, archives and generated deployment files
+*.log
+logs/
+/backup/
+/backups/
+archive-*/
+*.dump
+*.dmp
+*.bak
+*.tar
+*.tar.gz
+*.zip
+docker-data/
+runtime/
+compose.override.yml
+compose.local.yml
+
+# Local work notes and diagnostics
+AGENTS.md
+*_REPORT.md
+WORK_*.md
+NEXT_STEPS.md

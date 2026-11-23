@@ -1,0 +1,74 @@
+spring:
+  application:
+    name: telegram-antibot
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/antibot}
+    username: ${DB_USER:antibot}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 8
+      connection-timeout: 5000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  task:
+    scheduling:
+      pool:
+        size: 5
+server:
+  address: 127.0.0.1
+  port: 8080
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+advanced:
+  allow-enforcement: ${ADVANCED_ALLOW_ENFORCEMENT:false}
+  backup-stale-hours: ${ADVANCED_BACKUP_STALE_HOURS:48}
+
+telegram:
+  enabled: ${TELEGRAM_ENABLED:false}
+  token: ${TELEGRAM_TOKEN:}
+  owner-user-id: ${OWNER_TELEGRAM_USER_ID:}
+  owner-report-cron: ${OWNER_REPORT_CRON:0 20 4 * * *}
+  # Use an explicitly configured allowlist even when the bot has rights in other chats.
+  chat-ids: ${TELEGRAM_CHAT_IDS:}
+moderation:
+  enabled: ${MODERATION_ENABLED:false}
+  chat-ids: ${MODERATION_CHAT_IDS:}
+  captcha-enabled: ${CAPTCHA_ENABLED:false}
+  spam-restrictions: ${SPAM_RESTRICTIONS_ENABLED:false}
+  spam-bans: ${SPAM_PERMANENT_BANS_ENABLED:false}
+  join-requests: ${MODERATION_JOIN_REQUESTS:false}
+  captcha-seconds: ${CAPTCHA_SECONDS:90}
+spam:
+  rate-count: ${SPAM_RATE_COUNT:5}
+  rate-seconds: ${SPAM_RATE_SECONDS:10}
+  repeat-count: ${SPAM_REPEAT_COUNT:3}
+  repeat-seconds: ${SPAM_REPEAT_SECONDS:60}
+  cross-users: ${SPAM_CROSS_USERS:3}
+  newcomer-seconds: ${SPAM_NEWCOMER_SECONDS:600}
+  violation-seconds: ${SPAM_VIOLATION_SECONDS:86400}
+  mute-after: ${SPAM_MUTE_AFTER:2}
+  ban-after: ${SPAM_BAN_AFTER:3}
+  mute-seconds: ${SPAM_MUTE_SECONDS:600}
+  minimum-text-length: ${SPAM_MINIMUM_TEXT_LENGTH:12}
+  denied-hosts: ${SPAM_DENIED_HOSTS:}
+cleanup:
+  dry-run: ${CLEANUP_DRY_RUN:true}
+  live-chat-ids: ${CLEANUP_LIVE_CHAT_IDS:}
+  cron: ${CLEANUP_CRON:-}
+  zone: ${CLEANUP_ZONE:Europe/Minsk}
+  action-limit: ${CLEANUP_ACTION_LIMIT:10}
+  scan-limit: ${CLEANUP_SCAN_LIMIT:1000}
+  mtproto-enabled: ${MTPROTO_ENABLED:false}
+  python: ${MTPROTO_PYTHON:python}
+  script: ${MTPROTO_SCRIPT:mtproto/participants.py}
+  api-id: ${MTPROTO_API_ID:0}
+  api-hash: ${MTPROTO_API_HASH:}
+  session-dir: ${MTPROTO_SESSION_DIR:}
