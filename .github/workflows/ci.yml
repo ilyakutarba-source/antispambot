@@ -1,0 +1,66 @@
+name: CI
+
+'on':
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  java:
+    name: Java 21 / PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Check Docker for Testcontainers
+        run: docker info
+      - name: Run Maven tests
+        run: mvn -B -ntp clean verify
+      - name: Verify that PostgreSQL tests ran
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          report = Path("target/surefire-reports/TEST-org.telegramantibot.EngineTest.xml")
+          if not report.is_file():
+              raise SystemExit("EngineTest report is missing")
+          suite = ET.parse(report).getroot()
+          tests = int(suite.attrib.get("tests", "0"))
+          skipped = int(suite.attrib.get("skipped", "0"))
+          if tests == 0 or skipped != 0:
+              raise SystemExit(f"EngineTest did not run in full: tests={tests}, skipped={skipped}")
+          print(f"EngineTest: {tests} PostgreSQL tests ran with no skips")
+          PY
+
+  python:
+    name: Python / MTProto and backups
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: mtproto/requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r mtproto/requirements.txt
+      - name: Run MTProto tests
+        run: python -m unittest discover -s mtproto -v
+      - name: Run backup tests
+        run: python -m unittest discover -s scripts/production -v
