@@ -9,6 +9,7 @@ import org.telegramantibot.admin.AdminCommands;
 import org.telegramantibot.admin.AdvancedViews;
 import org.telegramantibot.admin.OwnerAccess;
 import org.telegramantibot.captcha.CaptchaService;
+import org.telegramantibot.captcha.CaptchaService.JoinNote;
 import org.telegramantibot.config.ModerationSettings;
 import org.telegramantibot.config.TelegramSettings;
 import org.telegramantibot.moderation.AdvancedProtection;
@@ -105,6 +106,8 @@ public class UpdateHandler {
             if (!approvedByRequest && "supergroup".equals(chat.path("type").asText())
                     && "member".equals(after.status()) && !after.bot()) {
                 captcha.start(chatId, user, chatId, false, event);
+            } else if (!after.bot()) {
+                captcha.noteJoin(chatId, user, event, approvedByRequest ? JoinNote.REQUEST_FLOW : JoinNote.INELIGIBLE);
             }
         }
     }

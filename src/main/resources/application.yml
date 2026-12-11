@@ -17,7 +17,7 @@ spring:
       pool:
         size: 5
 server:
-  address: 127.0.0.1
+  address: ${APP_BIND_ADDRESS:127.0.0.1}
   port: 8080
 management:
   endpoints:
@@ -30,6 +30,10 @@ management:
 advanced:
   allow-enforcement: ${ADVANCED_ALLOW_ENFORCEMENT:false}
   backup-stale-hours: ${ADVANCED_BACKUP_STALE_HOURS:48}
+
+mini-app:
+  url: ${MINI_APP_URL:}
+  chat-id: ${MINI_APP_CHAT_ID:0}
 
 telegram:
   enabled: ${TELEGRAM_ENABLED:false}

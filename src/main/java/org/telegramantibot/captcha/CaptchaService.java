@@ -27,6 +27,7 @@ import org.telegramantibot.telegram.BotApi;
 @Service
 public class CaptchaService {
     private static final String NO_ANSWER = "no_answer";
+    public enum JoinNote { REQUEST_FLOW, INELIGIBLE }
     private final SecureRandom random = new SecureRandom();
     private final CaptchaStore store;
     private final ActionStore actions;
@@ -52,11 +53,13 @@ public class CaptchaService {
     @Transactional
     public void start(long chat, long user, long promptChat, boolean joinRequest, Instant event) {
         if (!captchaEnabled(chat)) {
+            if (!joinRequest) traceJoin(chat, user, event, "DISABLED");
             return;
         }
         Instant now = clock.instant();
         Instant expires = event.plusSeconds(guard.captchaSeconds(chat));
         if (expires.isBefore(now.plusSeconds(5))) {
+            if (!joinRequest) traceJoin(chat, user, event, "STALE_JOIN");
             return;
         }
         if (joinRequest && guard.trustedJoin(chat, user)) {
@@ -65,6 +68,7 @@ public class CaptchaService {
             return;
         }
         if (!guard.automatic(chat, user)) {
+            if (!joinRequest) traceJoin(chat, user, event, automaticBlock(chat, user));
             return;
         }
         int left = random.nextInt(2, 10);
@@ -80,13 +84,38 @@ public class CaptchaService {
         var challenge = new Challenge(UUID.randomUUID(), chat, user, promptChat, null, left, right, values,
                 State.PENDING, joinRequest, expires, expires.plusSeconds(120));
         if (store.insert(challenge)) {
+            if (!joinRequest) traceJoin(chat, user, event, challenge.id().toString());
             actions.enqueue("prompt:" + challenge.id(), chat, user, CAPTCHA_PROMPT, challenge.id(), "");
+        } else if (!joinRequest) {
+            traceJoin(chat, user, event, "CHECK_ALREADY_OPEN");
         }
+    }
+
+    public void noteJoin(long chat, long user, Instant event, JoinNote note) {
+        traceJoin(chat, user, event, note.name());
+    }
+
+    private void traceJoin(long chat, long user, Instant event, String outcome) {
+        if (!Instant.EPOCH.equals(event)) {
+            audit.event(chat, "CAPTCHA_JOIN_TRACE", user + ":" + event.getEpochSecond() + ":" + outcome);
+        }
+    }
+
+    private void trace(Challenge challenge, String outcome) {
+        if (!challenge.request()) audit.event(challenge.chat(), "CAPTCHA_TRACE", challenge.id() + ":" + outcome);
+    }
+
+    private String automaticBlock(long chat, long user) {
+        if (guard.observation(chat)) return "OBSERVATION";
+        if (guard.panic(chat)) return "PANIC";
+        if (guard.trusted(chat, user)) return "TRUSTED";
+        return "AUTOMATIC_OFF";
     }
 
     @Transactional
     public void cancel(long chat, long user, boolean requestsOnly) {
         for (Challenge challenge : store.cancel(chat, user, requestsOnly)) {
+            trace(challenge, "MEMBERSHIP_CHANGED");
             finish(challenge);
         }
     }
@@ -99,6 +128,11 @@ public class CaptchaService {
                     || (unansweredMember && guard.captchaTimeoutKickEnabled(challenge.chat())))
                     && challenge.message() != null && guard.telegramAvailable();
             State outcome = deliveredFailure ? State.EXPIRED : State.CANCELLED;
+            if (challenge.message() != null && unansweredMember) {
+                trace(challenge, "NO_REPLY");
+                if (!deliveredFailure) trace(challenge,
+                        guard.captchaTimeoutKickEnabled(challenge.chat()) ? "TELEGRAM_UNAVAILABLE" : "TIMEOUT_OFF");
+            }
             store.state(challenge.id(), outcome);
             finish(challenge, unansweredMember && deliveredFailure ? NO_ANSWER : "");
         }
@@ -136,6 +170,7 @@ public class CaptchaService {
         }
         if (value != c.left() + c.right()) {
             store.state(c.id(), State.FAILED);
+            trace(c, "WRONG_ANSWER");
             return "Ответ неверный.";
         }
         store.state(c.id(), State.PASSED);
@@ -193,8 +228,17 @@ public class CaptchaService {
     }
 
     private boolean prompt(Challenge c) {
-        if (c.state() != State.PENDING || c.message() != null || !guard.automatic(c.chat(), c.user())
-                || !guard.telegramAvailable() || !clock.instant().plusSeconds(5).isBefore(c.expires())) {
+        if (c.state() != State.PENDING || c.message() != null) return false;
+        if (!guard.automatic(c.chat(), c.user())) {
+            trace(c, automaticBlock(c.chat(), c.user()));
+            return false;
+        }
+        if (!guard.telegramAvailable()) {
+            trace(c, "TELEGRAM_UNAVAILABLE");
+            return false;
+        }
+        if (!clock.instant().plusSeconds(5).isBefore(c.expires())) {
+            trace(c, "PROMPT_WINDOW_ENDED");
             return false;
         }
         if (c.request()) {
@@ -203,7 +247,12 @@ public class CaptchaService {
             }
         } else {
             var member = api.member(c.chat(), c.user());
-            if (!"member".equals(member.status()) || guard.protectedTarget(member) || !guard.canRestrict(c.chat())) {
+            if (!"member".equals(member.status()) || guard.protectedTarget(member)) {
+                trace(c, !member.present() ? "ALREADY_LEFT" : "INELIGIBLE");
+                return false;
+            }
+            if (!guard.canRestrict(c.chat())) {
+                trace(c, "RIGHTS_MISSING");
                 return false;
             }
         }
@@ -255,10 +304,12 @@ public class CaptchaService {
             return resolveRequest(c, automatic);
         }
         if (!guard.canRestrict(c.chat())) {
+            trace(c, "RIGHTS_MISSING");
             return false;
         }
         var member = api.member(c.chat(), c.user());
         if (guard.protectedTarget(member) || !member.ownsMute(c.muteUntil())) {
+            trace(c, !member.present() ? "ALREADY_LEFT" : guard.protectedTarget(member) ? "PROTECTED" : "MUTE_CHANGED");
             return false;
         }
         if (c.state() == State.EXPIRED && automatic && guard.automatic(c.chat(), c.user())
@@ -268,14 +319,23 @@ public class CaptchaService {
                 String reason = "Нет ответа на CAPTCHA до истечения срока";
                 sanctions.apply(null, c.chat(), c.user(), Sanctions.Kind.KICK, "CAPTCHA", reason, null,
                         () -> api.kick(c.chat(), c.user()));
+                trace(c, "KICKED");
                 audit.event(c.chat(), "CAPTCHA_KICK", reason);
             } else {
                 Instant until = clock.instant().plusSeconds(90).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
                 sanctions.apply(null, c.chat(), c.user(), Sanctions.Kind.CAPTCHA_TIMEOUT, "CAPTCHA", "Неверный ответ до завершения CAPTCHA", until,
                         () -> api.ban(c.chat(), c.user(), until));
+                trace(c, "TEMP_BAN");
                 audit.event(c.chat(), "CAPTCHA_BAN", "Временная блокировка после неверного ответа");
             }
         } else {
+            if (c.state() == State.EXPIRED) {
+                String reason = !guard.captchaEnabled(c.chat()) ? "DISABLED"
+                        : !guard.telegramAvailable() ? "TELEGRAM_UNAVAILABLE"
+                        : !guard.automatic(c.chat(), c.user()) ? automaticBlock(c.chat(), c.user())
+                        : unanswered && !guard.captchaTimeoutKickEnabled(c.chat()) ? "TIMEOUT_OFF" : "ACTION_WINDOW_ENDED";
+                trace(c, reason);
+            }
             api.restrict(c.chat(), c.user(), true, Instant.EPOCH);
         }
         return true;

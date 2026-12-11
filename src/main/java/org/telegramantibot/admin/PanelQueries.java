@@ -1,5 +1,6 @@
 package org.telegramantibot.admin;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -20,6 +21,12 @@ public class PanelQueries {
     private record GroupTitle(String title, Instant expires) {}
     record CleanupInfo(String status, String report) {}
     record Journal(List<String> rows, boolean more) {}
+    record Statistics(long joins24h, long joins7d, long passed, long failed, long spam, long restrictions,
+                      long bans, long removed, long apiErrors, String lastLiveCleanup, String lastMtprotoCheck) {}
+    record JournalEntry(String time, String kind, String detail) {}
+    record JoinEvidence(String time, String user, Integer seconds, boolean delivered, String challenge,
+                        String prompt, String finish, boolean silent, boolean wrong, String sanction, String reason,
+                        BigDecimal kickedAfterSeconds) {}
 
     private final Map<Long, GroupTitle> titles = new ConcurrentHashMap<>();
     private final JdbcClient db;
@@ -79,6 +86,17 @@ public class PanelQueries {
 
     String stats(long chat, int days) {
         String groupSize = memberCount(chat);
+        var stats = statistics(chat, days);
+        return "Участников: " + groupSize + "\nВступлений за 24 часа: " + stats.joins24h() + ", за 7 дней: " + stats.joins7d()
+                + "\nCAPTCHA успешно: " + stats.passed() + ", не пройдена: " + stats.failed()
+                + "\nНарушений: " + stats.spam() + ", ограничений: " + stats.restrictions() + ", блокировок: " + stats.bans()
+                + "\nИсключено удалённых аккаунтов: " + stats.removed() + "\nОшибок Bot API: " + stats.apiErrors()
+                + "\nПоследняя реальная очистка: " + stats.lastLiveCleanup()
+                + "\nПоследняя успешная проверка MTProto: " + stats.lastMtprotoCheck()
+                + "\nДо установки панели в истории вступлений есть только последние известные даты участников. Счётчики антиспама и API ведутся с установки панели.";
+    }
+
+    Statistics statistics(long chat, int days) {
         return db.sql("""
                 with bounds as (select now() - make_interval(days => :days) as start)
                 select
@@ -98,14 +116,9 @@ public class PanelQueries {
                   (select max(finished_at) from cleanup_runs where chat_id=:chat and status='COMPLETED')
                 from bounds w
                 """)
-                .param("chat", chat).param("days", days).query((r, row) ->
-                        "Участников: " + groupSize + "\nВступлений за 24 часа: " + r.getLong(1) + ", за 7 дней: " + r.getLong(2)
-                        + "\nCAPTCHA успешно: " + r.getLong(3) + ", не пройдена: " + r.getLong(4)
-                        + "\nНарушений: " + r.getLong(5) + ", ограничений: " + r.getLong(6) + ", блокировок: " + r.getLong(7)
-                        + "\nИсключено удалённых аккаунтов: " + r.getLong(8) + "\nОшибок Bot API: " + r.getLong(9)
-                        + "\nПоследняя реальная очистка: " + format(r.getTimestamp(10))
-                        + "\nПоследняя успешная проверка MTProto: " + format(r.getTimestamp(11))
-                        + "\nДо установки панели в истории вступлений есть только последние известные даты участников. Счётчики антиспама и API ведутся с установки панели.").single();
+                .param("chat", chat).param("days", days).query((r, row) -> new Statistics(r.getLong(1), r.getLong(2),
+                        r.getLong(3), r.getLong(4), r.getLong(5), r.getLong(6), r.getLong(7), r.getLong(8),
+                        r.getLong(9), format(r.getTimestamp(10)), format(r.getTimestamp(11)))).single();
     }
 
     CleanupInfo cleanup(long chat) {
@@ -190,24 +203,96 @@ public class PanelQueries {
     }
 
     Journal journal(long chat, String filter, int page) {
-        var records = db.sql("""
+        var records = journalEntries(chat, filter, 9, page * 8);
+        var rows = records.stream().limit(8).map(e -> e.time() + " · " + e.kind() + " · " + e.detail()).toList();
+        return new Journal(rows, records.size() > 8);
+    }
+
+    List<JournalEntry> journalEntries(long chat, String filter, int limit, int offset) {
+        return db.sql("""
                 with entries as (
-                    select created_at t, kind k, detail d from admin_event where chat_id=:chat or (chat_id=0 and kind='API_ERROR')
+                    select created_at t, kind k, detail d from admin_event
+                      where (chat_id=:chat and kind not in ('CAPTCHA_TRACE','CAPTCHA_JOIN_TRACE')) or (chat_id=0 and kind='API_ERROR')
                     union all
                     select coalesce(finished_at,created_at),kind,state from moderation_actions where chat_id=:chat
                       and kind in ('CAPTCHA_PROMPT','CAPTCHA_MUTE','CAPTCHA_FINISH','SPAM_BAN','SPAM_MUTE')
                     union all
                     select coalesce(finished_at,started_at),'CLEANUP',status || ' #' || id from cleanup_runs where chat_id=:chat
+                    union all
+                    select finished_at,'CAPTCHA_PASSED','' from captcha_challenges
+                    where :filter='mini' and chat_id=:chat and state='PASSED' and finished_at is not null
                 )
                 select t,k,d from entries where :filter='all'
                     or (:filter='captcha' and k like 'CAPTCHA_%')
                     or (:filter='blocks' and k in ('BAN','UNBAN','CAPTCHA_BAN','CAPTCHA_KICK','SPAM_BAN','SPAM_MUTE','BLOCK_ATTEMPT'))
                     or (:filter='cleanup' and k like 'CLEANUP%')
                     or (:filter='errors' and (k='API_ERROR' or d in ('FAILED','UNAVAILABLE','RATE_LIMITED')))
-                order by t desc,k,d limit 9 offset :offset
-                """).param("chat", chat).param("filter", filter).param("offset", page * 8)
-                .query((r, row) -> format(r.getTimestamp(1)) + " · " + r.getString(2) + " · " + r.getString(3)).list();
-        return new Journal(records.stream().limit(8).toList(), records.size() > 8);
+                    or (:filter='mini' and k in ('SETTING','PANIC','CAPTCHA_PROMPT','CAPTCHA_MUTE','CAPTCHA_FINISH',
+                        'CAPTCHA_PASSED','CAPTCHA_KICK','CAPTCHA_BAN','SPAM_FLAG','SPAM_BAN','SPAM_MUTE','BAN','UNBAN','CLEANUP','API_ERROR'))
+                order by t desc,k,d limit :limit offset :offset
+                """).param("chat", chat).param("filter", filter).param("limit", limit).param("offset", offset)
+                .query((r, row) -> new JournalEntry(format(r.getTimestamp(1)), r.getString(2), r.getString(3))).list();
+    }
+
+    List<JoinEvidence> recentJoins(long chat) {
+        return db.sql("""
+                with joins as (
+                    select j.*, lead(joined_at) over (partition by user_id order by joined_at) next_join
+                    from member_join_observation j where chat_id=:chat and joined_at>=now()-interval '30 days'
+                ), recent as (select * from joins order by joined_at desc,user_id limit 30)
+                select j.joined_at,j.user_id,
+                    extract(epoch from c.expires_at-j.joined_at)::int,c.message_id is not null,c.state,
+                    prompt.state,finish.state,
+                    coalesce(finish.payload='no_answer',false) or coalesce(notes.silent,false),
+                    coalesce(notes.wrong,false) or coalesce(c.state='EXPIRED' and finish.payload='',false),
+                    coalesce(notes.confirmed_sanction,sanction.kind),
+                    coalesce(notes.reason, case when c.id is null then link.value else null end),
+                    case when coalesce(notes.confirmed_sanction,sanction.kind)='KICK' and finish.state='DONE'
+                           and finish.finished_at>=c.expires_at
+                         then round(extract(epoch from finish.finished_at-j.joined_at),2) end
+                from recent j
+                left join lateral (
+                    select split_part(detail,':',3) as value from admin_event
+                    where chat_id=j.chat_id and kind='CAPTCHA_JOIN_TRACE' and created_at>=j.joined_at-interval '5 seconds'
+                      and created_at<=j.joined_at+interval '5 minutes'
+                      and split_part(detail,':',1)=j.user_id::text
+                      and split_part(detail,':',2)=extract(epoch from j.joined_at)::bigint::text
+                    order by id desc limit 1
+                ) link on true
+                left join lateral (
+                    select c.* from captcha_challenges c
+                    where c.chat_id=j.chat_id and c.user_id=j.user_id and not c.join_request
+                      and (c.id::text=link.value or (link.value is null and c.expires_at>j.joined_at
+                           and c.expires_at<=j.joined_at+interval '240 seconds' and exists (
+                               select 1 from moderation_actions a where a.challenge_id=c.id and a.kind='CAPTCHA_PROMPT'
+                               and a.created_at>=j.joined_at and a.created_at<c.expires_at
+                               and (j.next_join is null or a.created_at<j.next_join))))
+                    order by c.expires_at limit 1
+                ) c on true
+                left join moderation_actions prompt on prompt.dedupe_key='prompt:' || c.id
+                left join moderation_actions finish on finish.dedupe_key='finish:' || c.id
+                left join lateral (
+                    select bool_or(split_part(detail,':',2)='NO_REPLY') silent,
+                           bool_or(split_part(detail,':',2)='WRONG_ANSWER') wrong,
+                           case when bool_or(split_part(detail,':',2)='KICKED') then 'KICK'
+                                when bool_or(split_part(detail,':',2)='TEMP_BAN') then 'CAPTCHA_TIMEOUT' end confirmed_sanction,
+                           (array_agg(split_part(detail,':',2) order by id desc) filter
+                              (where split_part(detail,':',2) not in ('NO_REPLY','WRONG_ANSWER','KICKED','TEMP_BAN')))[1] reason
+                    from admin_event where chat_id=j.chat_id and kind='CAPTCHA_TRACE'
+                      and created_at>=j.joined_at-interval '5 seconds' and split_part(detail,':',1)=c.id::text
+                ) notes on true
+                left join lateral (
+                    select s.kind from sanction_history s
+                    where s.chat_id=j.chat_id and s.user_id=j.user_id and s.source='CAPTCHA' and s.status='APPLIED'
+                      and finish.state='DONE' and c.message_id is not null
+                      and s.kind=case when finish.payload='no_answer' then 'KICK' else 'CAPTCHA_TIMEOUT' end
+                      and s.created_at>=finish.created_at and s.created_at<=finish.finished_at
+                    order by s.id desc limit 1
+                ) sanction on true
+                order by j.joined_at desc,j.user_id
+                """).param("chat", chat).query((r, row) -> new JoinEvidence(format(r.getTimestamp(1)), r.getString(2),
+                        r.getObject(3, Integer.class), r.getBoolean(4), r.getString(5), r.getString(6), r.getString(7),
+                        r.getBoolean(8), r.getBoolean(9), r.getString(10), r.getString(11), r.getBigDecimal(12))).list();
     }
 
     private String format(java.sql.Timestamp date) {

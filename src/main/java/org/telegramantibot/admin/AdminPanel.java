@@ -34,12 +34,13 @@ public class AdminPanel {
     private final PolicyRules rules;
     private final GroupReports reports;
     private final Sanctions sanctions;
+    private final AdminMiniApp miniApp;
     private boolean commandsRegistered;
 
     public AdminPanel(OwnerAccess owner, TelegramSettings telegram, ModerationGuard guard, PanelStore panels,
                       PanelViews views, PanelQueries data, OwnerOperations operations, OwnerNotifications notifications,
                       BotApi api, Clock clock, PolicyRules rules, GroupReports reports,
-                      Sanctions sanctions) {
+                      Sanctions sanctions, AdminMiniApp miniApp) {
         this.owner = owner;
         this.telegram = telegram;
         this.guard = guard;
@@ -53,12 +54,24 @@ public class AdminPanel {
         this.rules = rules;
         this.reports = reports;
         this.sanctions = sanctions;
+        this.miniApp = miniApp;
     }
 
     public boolean open(Action action, boolean fresh) {
         if (!telegram.online() || !owner.permits(action)) return false;
         long actor = action.user();
         var previous = panels.last(actor);
+        if (fresh && miniApp.available()) {
+            long message = api.send(actor, "Обзор, журнал и настройки группы. Ручная модерация доступна в /start.",
+                    Map.of("reply_markup", Map.of("inline_keyboard", List.of(List.of(
+                            Map.of("text", "Открыть управление", "web_app", Map.of("url", miniApp.url()))))),
+                            "disable_notification", true));
+            panels.activate(actor, message, miniApp.chat(), null, PanelStore.menu(List.of()));
+            previous.filter(panel -> panel.message() > 0).ifPresent(panel -> clearPreviousKeyboard(actor, panel.message()));
+            operations.screenVisited(actor, miniApp.chat(), "mini_app");
+            registerCommands(actor);
+            return true;
+        }
         long group = previous.map(PanelStore.Panel::group).filter(guard::manages)
                 .orElseGet(() -> telegram.chatIds().stream().filter(guard::enabled).sorted().findFirst()
                         .orElseGet(() -> telegram.chatIds().stream().filter(guard::manages).sorted().findFirst().orElse(0L)));

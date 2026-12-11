@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Управление группой</title>
+  <link rel="stylesheet" href="/miniapp/panel.css">
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="/miniapp/panel.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <span class="brand">AntiBot Moderator</span>
+      <button id="refresh" class="refresh" type="button" disabled>Обновить</button>
+    </header>
+    <p id="feedback" class="notice" role="status">Загружаем состояние группы…</p>
+    <div id="dashboard" hidden>
+      <nav class="tabs" aria-label="Разделы панели">
+        <button type="button" data-tab="overview" aria-current="true">Обзор</button>
+        <button type="button" data-tab="joins">Вступления</button>
+        <button type="button" data-tab="journal">Журнал</button>
+        <button type="button" data-tab="settings">Настройки</button>
+      </nav>
+      <section id="overview" aria-labelledby="group-title">
+        <div id="hero" class="hero">
+          <div class="hero-info">
+            <h1 id="group-title"></h1>
+            <p id="hero-note"></p>
+          </div>
+          <div class="hero-state"><span class="dot"></span><span id="mode"></span></div>
+        </div>
+        <div id="metrics" class="metrics" aria-label="Статистика группы"></div>
+        <div class="cards">
+          <article class="card">
+            <h2>CAPTCHA</h2>
+            <dl id="captcha"></dl>
+          </article>
+          <article class="card">
+            <h2>Очистка аккаунтов</h2>
+            <p id="cleanup-report" class="report"></p>
+            <dl id="cleanup"></dl>
+          </article>
+        </div>
+      </section>
+      <section id="joins" hidden aria-labelledby="joins-title">
+        <header class="section-header"><h1 id="joins-title">Вступления</h1><p>До 30 последних вступлений за 30 дней.</p></header>
+        <div id="join-events" class="join-events"></div>
+      </section>
+      <section id="journal" hidden aria-labelledby="journal-title">
+        <header class="section-header"><h1 id="journal-title">Журнал</h1><p>Последние события группы</p></header>
+        <div id="filters" class="filters" aria-label="Фильтр событий">
+          <button type="button" data-filter="all" aria-pressed="true">Все</button>
+          <button type="button" data-filter="captcha" aria-pressed="false">CAPTCHA</button>
+          <button type="button" data-filter="spam" aria-pressed="false">Спам</button>
+          <button type="button" data-filter="cleanup" aria-pressed="false">Очистка</button>
+          <button type="button" data-filter="settings" aria-pressed="false">Управление</button>
+        </div>
+        <ol id="events" class="events"></ol>
+      </section>
+      <section id="settings" hidden aria-labelledby="settings-title">
+        <header class="section-header"><h1 id="settings-title">Настройки</h1><p>Изменения применяются к выбранной группе.</p></header>
+        <p id="settings-feedback" class="notice" role="status" hidden></p>
+        <div class="cards">
+          <article class="card"><h2>Защита группы</h2><div id="protection-settings" class="settings-list"></div></article>
+          <article class="card"><h2>Расширенные правила</h2><div id="advanced-settings" class="settings-list"></div></article>
+          <article class="card"><h2>Плановая очистка</h2><div id="cleanup-settings" class="settings-list"></div></article>
+        </div>
+      </section>
+      <footer id="updated"></footer>
+    </div>
+    <dialog id="settings-confirm">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-note"></p>
+      <div class="confirm-actions">
+        <button id="cancel-setting" type="button" class="refresh">Отмена</button>
+        <button id="save-setting" type="button" class="apply-setting">Подтвердить</button>
+      </div>
+    </dialog>
+  </main>
+</body>
+</html>
