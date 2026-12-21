@@ -1,4 +1,10 @@
 spring:
+  web:
+    resources:
+      cache:
+        use-last-modified: false
+        cachecontrol:
+          no-store: true
   application:
     name: telegram-antibot
   datasource:

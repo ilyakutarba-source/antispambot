@@ -1,0 +1,6 @@
+# Real Telegram data, owner-only
+*.jpg
+*.png
+*.webp
+*.jpeg
+index.html
